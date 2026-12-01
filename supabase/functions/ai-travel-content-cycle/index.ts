@@ -123,11 +123,22 @@ Deno.serve(async (req) => {
     }).select().single();
     if (contentError) throw contentError;
 
+    await supabase.from("content_runs").update({ status: "generating", metadata: { travel_content_id: content.id, sources: brief.source_urls } }).eq("id", run.id);
+    const internalSecret = Deno.env.get("CRON_SECRET");
+    if (!internalSecret) throw new Error("CRON_SECRET must be configured for automatic poster generation");
+    const posterResponse = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/ai-travel-generate-poster`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-internal-secret": internalSecret },
+      body: JSON.stringify({ content_id: content.id, owner_id: ownerId }),
+    });
+    if (!posterResponse.ok) throw new Error(`Automatic poster generation failed: ${(await posterResponse.text()).slice(0, 400)}`);
+    const posterResult = await posterResponse.json();
     await supabase.from("content_runs").update({
-      status: "completed", finished_at: new Date().toISOString(), metadata: { travel_content_id: content.id, sources: brief.source_urls },
+      status: "completed", finished_at: new Date().toISOString(),
+      metadata: { travel_content_id: content.id, sources: brief.source_urls, poster: posterResult },
     }).eq("id", run.id);
     if (settings?.id) await supabase.from("automation_settings").update({ last_run_at: new Date().toISOString() }).eq("id", settings.id);
-    return json({ run_id: run.id, content_id: content.id, status: "draft", source_urls: brief.source_urls });
+    return json({ run_id: run.id, content_id: content.id, status: "completed", poster: posterResult, source_urls: brief.source_urls });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unexpected content cycle error";
     await supabase.from("content_runs").update({ status: "failed", finished_at: new Date().toISOString(), error_message: message }).eq("id", run.id);
