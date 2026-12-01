@@ -1,0 +1,7 @@
+project_id = "app-v3-ai-travel-content-studio"
+
+[functions.ai-travel-content-cycle]
+verify_jwt = false
+
+[functions.ai-travel-generate-poster]
+verify_jwt = false
