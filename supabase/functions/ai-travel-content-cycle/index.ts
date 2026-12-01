@@ -50,7 +50,8 @@ Deno.serve(async (req) => {
   const { data: settings } = await supabase.from("automation_settings").select("*").eq("owner_id", ownerId).maybeSingle();
   if (isCron && !settings?.enabled) return json({ error: "Automation is disabled" }, 409);
 
-  const idempotencyKey = req.headers.get("idempotency-key") ?? `manual-${crypto.randomUUID()}`;
+  const today = new Date().toISOString().slice(0, 10);
+  const idempotencyKey = req.headers.get("idempotency-key") ?? (isCron ? `scheduled-${ownerId}-${today}` : `manual-${crypto.randomUUID()}`);
   const { data: run, error: runError } = await supabase.from("content_runs").insert({
     owner_id: ownerId, idempotency_key: idempotencyKey, trigger_type: isCron ? "scheduled" : "manual",
     status: "researching", started_at: new Date().toISOString(),
@@ -60,9 +61,9 @@ Deno.serve(async (req) => {
     return json({ error: runError.message }, 500);
   }
 
+  let contentId: string | null = null;
   try {
     const researchModel = Deno.env.get("OPENAI_RESEARCH_MODEL") ?? "gpt-6.2-astra";
-    const today = new Date().toISOString().slice(0, 10);
     const researchPrompt = `Today is ${today}. Act as a rigorous international travel editor. Research one current or upcoming international or regional event that can credibly inspire travel content. Use live web search. Prefer official tourism boards, event organizers, government, venue, or established news sources. Do not invent dates, locations, attendance, or claims. Choose a country, a destination, and one recognizable real landmark related to the story. Choose one content pillar from: Destination Spotlight, Cultural Experience, Event Tourism, Seasonal Travel, Travel Inspiration. Write compelling Indonesian advertising copy. Return ONLY valid JSON with keys: event_title, event_summary, country, country_code, region, starts_at (YYYY-MM-DD or null), ends_at (YYYY-MM-DD or null), event_type, source_urls (array of absolute URLs), source_evidence (array of {url, claim}), destination, destination_description, destination_reason, landmark, landmark_description, landmark_authenticity, content_pillar, headline, subheadline, feature_items (array of 3 short strings), cta, subject, visual_concept, visual_description, composition, layout, style, color, typography, lighting, mood, branding, quality, ratio, negative_prompt. Require at least one credible source URL. If no verifiable current event can be established, return JSON with key research_status='insufficient_evidence' and reason.`;
 
     const researchResponse = await fetch("https://api.openai.com/v1/responses", {
@@ -122,6 +123,7 @@ Deno.serve(async (req) => {
       content_pillar: brief.content_pillar, source_urls: brief.source_urls, status: "draft",
     }).select().single();
     if (contentError) throw contentError;
+    contentId = content.id;
 
     await supabase.from("content_runs").update({ status: "generating", metadata: { travel_content_id: content.id, sources: brief.source_urls } }).eq("id", run.id);
     const internalSecret = Deno.env.get("CRON_SECRET");
@@ -141,6 +143,7 @@ Deno.serve(async (req) => {
     return json({ run_id: run.id, content_id: content.id, status: "completed", poster: posterResult, source_urls: brief.source_urls });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unexpected content cycle error";
+    if (contentId) await supabase.from("travel_contents").update({ status: "failed" }).eq("id", contentId).eq("owner_id", ownerId);
     await supabase.from("content_runs").update({ status: "failed", finished_at: new Date().toISOString(), error_message: message }).eq("id", run.id);
     return json({ run_id: run.id, status: "failed", error: message }, 422);
   }
