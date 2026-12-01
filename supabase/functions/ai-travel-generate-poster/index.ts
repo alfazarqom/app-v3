@@ -42,15 +42,23 @@ Deno.serve(async (req) => {
   const openAiKey = Deno.env.get("OPENAI_API_KEY");
   if (!supabaseUrl || !serviceKey || !openAiKey) return json({ error: "Missing server configuration" }, 500);
   const authHeader = req.headers.get("Authorization");
-  if (!authHeader) return json({ error: "Authentication required" }, 401);
+  const internalSecret = Deno.env.get("CRON_SECRET");
+  const isInternal = Boolean(internalSecret && req.headers.get("x-internal-secret") === internalSecret);
   const supabase = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { data: userData, error: authError } = await supabase.auth.getUser(authHeader.replace(/^Bearer\s+/i, ""));
-  if (authError || !userData.user) return json({ error: "Invalid session" }, 401);
 
   try {
-    const { content_id } = await req.json();
+    const { content_id, owner_id } = await req.json();
     if (typeof content_id !== "string") return json({ error: "content_id is required" }, 400);
-    const ownerId = userData.user.id;
+    let ownerId = "";
+    if (isInternal) {
+      if (typeof owner_id !== "string") return json({ error: "owner_id is required for internal invocation" }, 400);
+      ownerId = owner_id;
+    } else {
+      if (!authHeader) return json({ error: "Authentication required" }, 401);
+      const { data: userData, error: authError } = await supabase.auth.getUser(authHeader.replace(/^Bearer\s+/i, ""));
+      if (authError || !userData.user) return json({ error: "Invalid session" }, 401);
+      ownerId = userData.user.id;
+    }
     const { data: content, error } = await supabase.from("travel_contents").select("*").eq("id", content_id).eq("owner_id", ownerId).single();
     if (error || !content) return json({ error: "Content not found" }, 404);
 
@@ -89,7 +97,7 @@ Deno.serve(async (req) => {
 
     const titleLines = wrapSvgText(content.headline, 30);
     const subLines = wrapSvgText(content.subheadline, 48);
-    const featureLines = content.feature_items.slice(0, 3).map((item: string) => `<text x="72" y="${1050 + content.feature_items.indexOf(item) * 42}" font-family="Arial,sans-serif" font-size="25" fill="#ffffff">${esc(item)}</text>`).join("");
+    const featureLines = content.feature_items.slice(0, 3).map((item: string, index: number) => `<text x="72" y="${1050 + index * 42}" font-family="Arial,sans-serif" font-size="25" fill="#ffffff">${esc(item)}</text>`).join("");
     const ctaLines = wrapSvgText(content.cta, 38);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1080" height="1350" viewBox="0 0 1080 1350"><defs><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".12"/><stop offset=".55" stop-color="#000" stop-opacity=".08"/><stop offset="1" stop-color="#000" stop-opacity=".78"/></linearGradient></defs><image xlink:href="data:image/png;base64,${encoded}" width="1080" height="1350" preserveAspectRatio="xMidYMid slice"/><rect width="1080" height="1350" fill="url(#shade)"/><text x="72" y="110" font-family="Arial,sans-serif" font-size="24" letter-spacing="4" fill="#ffffff">${esc(content.branding.toUpperCase())}</text>${svgText(titleLines, 780, 76, 800, "#ffffff")}${svgText(subLines, 920, 32, 400, "#ffffff")}${featureLines}<rect x="72" y="1185" width="450" height="88" rx="18" fill="#ffffff"/>${svgText(ctaLines, 1240, 27, 700, "#0f172a")}</svg>`;
     const svgPath = `${basePath}-poster.svg`;
