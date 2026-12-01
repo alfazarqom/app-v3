@@ -6,7 +6,7 @@ create extension if not exists pgcrypto;
 create schema if not exists extensions;
 
 create or replace function public.ai_travel_set_updated_at()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql set search_path = pg_catalog as $
 begin
   new.updated_at = now();
   return new;
