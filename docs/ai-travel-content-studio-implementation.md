@@ -78,6 +78,41 @@ The approved template contains 24 variables:
 
 The poster function rejects unresolved placeholders. It generates the background image first, then composes supplied copy into a deterministic SVG typography layer. This reduces reliance on image-model text rendering.
 
+## Remote deployment status — 2026-12-01
+
+Target Supabase project: `mvwflakurihhakdrlteg` (region `ap-south-1`, status `ACTIVE_HEALTHY`).
+
+The selected project already contains other application tables and Edge Functions. This rollout added only the ten new AI Travel Content Studio tables and the private `travel-posters` bucket; it did not modify the pre-existing application tables.
+
+Remote database migrations recorded:
+- `20261201113805` — `ai_travel_content_studio_initial_schema`
+- `20261201113848` — `secure_ai_travel_updated_at_search_path`
+
+Deployed Edge Functions:
+- `ai-travel-content-cycle` — ACTIVE, version 2, `verify_jwt=false`; handler validates user JWT or the cron secret.
+- `ai-travel-generate-poster` — ACTIVE, version 1, `verify_jwt=false`; handler validates user JWT or the internal secret.
+
+Vault entries already created:
+- `ai_travel_project_url`
+- `ai_travel_publishable_key`
+
+Security verification:
+- All ten Studio tables have RLS enabled.
+- Each Studio table has four owner-scoped policies (SELECT, INSERT, UPDATE, DELETE).
+- The Studio trigger function uses a fixed `search_path`.
+- Current security warnings are two pre-existing mutable-search-path warnings on unrelated functions `public.handle_updated_at` and `public.set_updated_at`; they were not modified.
+
+## Required activation steps
+
+The Edge Functions are deployed but cannot run the full AI cycle until these two values are added under Supabase Dashboard → Edge Functions → Secrets:
+
+- `OPENAI_API_KEY` — the user's OpenAI API key.
+- `CRON_SECRET` — a long random secret shared only by the two Edge Functions and the database scheduler.
+
+Use the same `CRON_SECRET` value in Supabase Vault under the name `ai_travel_cron_secret`. Do not commit either value to Git. The project URL and publishable API key have already been placed in Vault. After the secrets are configured, run `supabase/cron.sql` once to enable the daily 08:00 Asia/Makassar schedule. The schedule is not active yet.
+
+The research model defaults to `gpt-6.2-astra`; the image model defaults to `gpt-image-2.6-flare`. Both are configurable through Edge Function secrets. The image endpoint uses a supported portrait size of `1024x1536`, with the final poster composition currently exported as 4:5 SVG.
+
 ## Known follow-up requirements
 
 - React + TypeScript mobile-first UI for Dashboard, Discover, Destinations, Content Pillars, Generator, Library, Automation, and Settings.
