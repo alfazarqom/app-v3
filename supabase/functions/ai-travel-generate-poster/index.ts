@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
     const imageResponse = await fetch("https://api.openai.com/v1/images/generations", {
       method: "POST",
       headers: { Authorization: `Bearer ${openAiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: imageModel, prompt, n: 1, size: "1024x1280", quality: "high", output_format: "png" }),
+      body: JSON.stringify({ model: imageModel, prompt, n: 1, size: "1024x1536", quality: "high", output_format: "png" }),
     });
     if (!imageResponse.ok) throw new Error(`OpenAI image generation failed (${imageResponse.status}): ${(await imageResponse.text()).slice(0, 400)}`);
     const imagePayload = await imageResponse.json();
@@ -105,7 +105,7 @@ Deno.serve(async (req) => {
     if (finalUploadError) throw finalUploadError;
 
     const rows = [
-      { owner_id: ownerId, travel_content_id: content.id, asset_type: "background", storage_path: backgroundPath, mime_type: "image/png", width: 1024, height: 1280, model: imageModel, prompt, generation_metadata: { usage: imagePayload.usage ?? null } },
+      { owner_id: ownerId, travel_content_id: content.id, asset_type: "background", storage_path: backgroundPath, mime_type: "image/png", width: 1024, height: 1536, model: imageModel, prompt, generation_metadata: { usage: imagePayload.usage ?? null } },
       { owner_id: ownerId, travel_content_id: content.id, asset_type: "final-poster", storage_path: svgPath, mime_type: "image/svg+xml", width: 1080, height: 1350, model: imageModel, prompt, generation_metadata: { typography_overlay: "svg", template_id: templateRow?.id ?? null } },
     ];
     const { error: assetError } = await supabase.from("generated_assets").insert(rows);
