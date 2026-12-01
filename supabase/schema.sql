@@ -5,7 +5,7 @@
 create extension if not exists pgcrypto;
 create schema if not exists extensions;
 
-create or replace function public.set_updated_at()
+create or replace function public.ai_travel_set_updated_at()
 returns trigger language plpgsql as $$
 begin
   new.updated_at = now();
@@ -193,7 +193,7 @@ declare t text;
 begin
   foreach t in array array['brand_profiles','content_pillars','automation_settings','travel_contents'] loop
     execute format('drop trigger if exists %I_set_updated_at on public.%I', t, t);
-    execute format('create trigger %I_set_updated_at before update on public.%I for each row execute function public.set_updated_at()', t, t);
+    execute format('create trigger %I_set_updated_at before update on public.%I for each row execute function public.ai_travel_set_updated_at()', t, t);
   end loop;
 end $$;
 
@@ -229,27 +229,26 @@ values ('travel-posters', 'travel-posters', false, 15728640, array['image/png','
 on conflict (id) do update set public = false, file_size_limit = 15728640,
   allowed_mime_types = array['image/png','image/svg+xml'];
 
-drop policy if exists "travel poster owner read" on storage.objects;
-create policy "travel poster owner read" on storage.objects
+drop policy if exists "ai_travel_posters_owner_read" on storage.objects;
+create policy "ai_travel_posters_owner_read" on storage.objects
 for select to authenticated using (
   bucket_id = 'travel-posters' and (storage.foldername(name))[1] = (select auth.uid())::text
 );
-drop policy if exists "travel poster owner insert" on storage.objects;
-create policy "travel poster owner insert" on storage.objects
+drop policy if exists "ai_travel_posters_owner_insert" on storage.objects;
+create policy "ai_travel_posters_owner_insert" on storage.objects
 for insert to authenticated with check (
   bucket_id = 'travel-posters' and (storage.foldername(name))[1] = (select auth.uid())::text
 );
-drop policy if exists "travel poster owner update" on storage.objects;
-create policy "travel poster owner update" on storage.objects
+drop policy if exists "ai_travel_posters_owner_update" on storage.objects;
+create policy "ai_travel_posters_owner_update" on storage.objects
 for update to authenticated using (
   bucket_id = 'travel-posters' and (storage.foldername(name))[1] = (select auth.uid())::text
 ) with check (
   bucket_id = 'travel-posters' and (storage.foldername(name))[1] = (select auth.uid())::text
 );
-drop policy if exists "travel poster owner delete" on storage.objects;
-create policy "travel poster owner delete" on storage.objects
+drop policy if exists "ai_travel_posters_owner_delete" on storage.objects;
+create policy "ai_travel_posters_owner_delete" on storage.objects
 for delete to authenticated using (
   bucket_id = 'travel-posters' and (storage.foldername(name))[1] = (select auth.uid())::text
 );
 
-comment on schema public is 'AI Travel Content Studio data schema; all application rows are owner-scoped.';
