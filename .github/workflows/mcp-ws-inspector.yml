@@ -57,3 +57,15 @@ jobs:
           npx --yes @modelcontextprotocol/inspector@2.5.0 --cli --server-url "$MCP_URL" --transport http --method tools/call --tool-name render_shop_results --tool-args-json '{"products":[{"title":"MCP Inspector read-only candidate","brand":"Inspector Contract Test"}]}' --format json > candidates.json
           jq -e '.result.structuredContent.candidates | length == 1' candidates.json
           jq -e '.result.structuredContent.candidates[0].status == "NEW" or .result.structuredContent.candidates[0].status == "REVIEW" or .result.structuredContent.candidates[0].status == "DUPLICATE"' candidates.json
+
+      - name: Duplicate-safe insert tool contract
+        shell: bash
+        run: |
+          EXISTING_SHOP_ID=$(jq -r '.result.structuredContent.products[] | select(.shop_id | type == "string" and startswith("gid://shopify/Product/")) | .shop_id' catalog.json | head -n 1)
+          if [ -z "$EXISTING_SHOP_ID" ]; then
+            echo "No existing Shopify Product GID available; duplicate guard test skipped."
+            exit 0
+          fi
+          ARGS=$(jq -cn --arg shop_id "$EXISTING_SHOP_ID" '{products:[{shop_id:$shop_id,title:"MCP Inspector duplicate guard test"}]}')
+          npx --yes @modelcontextprotocol/inspector@2.5.0 --cli --server-url "$MCP_URL" --transport http --method tools/call --tool-name insert_ws_products --tool-args-json "$ARGS" --format json > insert-duplicate.json
+          jq -e '.result.structuredContent.summary.duplicate == 1 and .result.structuredContent.summary.success == 0' insert-duplicate.json
