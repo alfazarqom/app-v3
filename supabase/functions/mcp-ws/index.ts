@@ -33,10 +33,10 @@ const insertOutputSchema=z.object({
   success:z.boolean(),
   summary:z.object({total:z.number(),success:z.number(),duplicate:z.number(),invalid:z.number(),failed:z.number()}),
   results:z.array(z.object({
-    status:z.enum(['SUCCESS','DUPLICATE','INVALID','FAILED']),shop_id:z.string().nullable().optional(),
+    index:z.number(),status:z.enum(['SUCCESS','DUPLICATE','INVALID','FAILED']),shop_id:z.string().nullable(),
     product_id:z.string().optional(),existing_product_id:z.string().optional(),duplicate_reason:z.string().optional(),
-    title:z.string().optional(),message:z.string().optional(),error:z.string().optional(),
-  }).passthrough()),
+    message:z.string(),
+  }).strict()),
 })
 const candidateSchema=productSchema.extend({
   status:z.enum(['NEW','DUPLICATE','REVIEW']),duplicate_reason:z.string().nullable(),
@@ -120,7 +120,7 @@ function serverFactory(){
 
   registerAppTool(server,'open_product_manager',{
     title:'Open WS Product Manager',description:'Open the interactive WS Product Manager dashboard. The dashboard starts empty. Use this when the user asks to open Product Manager.',
-    inputSchema:z.object({}),outputSchema:z.object({status:z.literal('ready'),candidates:z.array(z.unknown())}),
+    inputSchema:z.object({}),outputSchema:z.object({status:z.literal('ready'),candidates:z.array(candidateSchema)}),
     _meta:{ui:{resourceUri:UI_URI}},
   },async()=>({content:[{type:'text',text:'WS Product Manager is ready. Search products with ChatGPT Shop, then render the candidates in the dashboard.'}],structuredContent:{status:'ready',candidates:[]}}))
 
