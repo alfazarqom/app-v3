@@ -57,6 +57,7 @@ async function getCatalog(){
   return data
 }
 function normalize(value){return String(value??'').normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ')}
+function normalizeLink(value){return String(value??'').trim()}
 function similarity(a,b){
   if(!a||!b)return 0
   if(a===b)return 1
@@ -72,12 +73,12 @@ function similarity(a,b){
   return 1-prev[b.length]/Math.max(a.length,b.length)
 }
 function assess(candidate,existing){
-  const shopId=normalize(candidate.shop_id),link=normalize(candidate.link)
+  const shopId=String(candidate.shop_id??''),link=normalizeLink(candidate.link)
   const brand=normalize(candidate.brand),title=normalize(candidate.title)
   let review=null
   for(const row of existing){
-    if(shopId&&shopId===normalize(row.shop_id))return {status:'DUPLICATE',reason:'shop_id',row}
-    if(link&&link===normalize(row.link))return {status:'DUPLICATE',reason:'link',row}
+    if(shopId&&shopId===String(row.shop_id??''))return {status:'DUPLICATE',reason:'shop_id',row}
+    if(link&&link===normalizeLink(row.link))return {status:'DUPLICATE',reason:'link',row}
     if(brand&&title&&brand===normalize(row.brand)&&title===normalize(row.title))return {status:'DUPLICATE',reason:'brand_title',row}
     const sameBrand=!brand||!normalize(row.brand)||brand===normalize(row.brand)
     const score=similarity(title,normalize(row.title))
