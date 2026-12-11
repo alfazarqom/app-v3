@@ -1,0 +1,59 @@
+name: MCP WS Inspector Contract
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "supabase/functions/mcp-ws/index.ts"
+      - ".github/workflows/mcp-ws-inspector.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspector:
+    name: MCP Inspector smoke and contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MCP_URL: https://mvwflakurihhakdrlteg.supabase.co/functions/v1/mcp-ws
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: MCP initialize
+        run: |
+          npx --yes @modelcontextprotocol/inspector@2.5.0 --cli --server-url "$MCP_URL" --transport http --method initialize --format json
+
+      - name: MCP tools list and strict schema validation
+        run: |
+          npx --yes @modelcontextprotocol/inspector@2.5.0 --cli --server-url "$MCP_URL" --transport http --method tools/list --strict --format json > tools.json
+          jq -e '.result.tools | map(.name) | index("get_existing_products") != null' tools.json
+          jq -e '.result.tools | map(.name) | index("insert_ws_products") != null' tools.json
+          jq -e '.result.tools | map(.name) | index("open_product_manager") != null' tools.json
+          jq -e '.result.tools | map(.name) | index("render_shop_results") != null' tools.json
+
+      - name: MCP App metadata
+        run: |
+          npx --yes @modelcontextprotocol/inspector@2.5.0 --cli --server-url "$MCP_URL" --transport http --method tools/call --tool-name open_product_manager --app-info --format json > app-info.json
+          jq -e '.hasApp == true and .resourceUri == "ui://ws-product-manager/dashboard.html"' app-info.json
+
+      - name: MCP UI resource read
+        run: |
+          npx --yes @modelcontextprotocol/inspector@2.5.0 --cli --server-url "$MCP_URL" --transport http --method resources/read --uri "ui://ws-product-manager/dashboard.html" --format json > resource.json
+          jq -e '.result.contents[0].mimeType == "text/html;profile=mcp-app"' resource.json
+          jq -e '.result.contents[0].text | contains("WS Product Manager")' resource.json
+
+      - name: Read-only catalog tool call
+        run: |
+          npx --yes @modelcontextprotocol/inspector@2.5.0 --cli --server-url "$MCP_URL" --transport http --method tools/call --tool-name get_existing_products --format json > catalog.json
+          jq -e '.result.structuredContent.products | type == "array"' catalog.json
+
+      - name: Read-only Shop candidate duplicate assessment
+        run: |
+          npx --yes @modelcontextprotocol/inspector@2.5.0 --cli --server-url "$MCP_URL" --transport http --method tools/call --tool-name render_shop_results --tool-args-json '{"products":[{"title":"MCP Inspector read-only candidate","brand":"Inspector Contract Test"}]}' --format json > candidates.json
+          jq -e '.result.structuredContent.candidates | length == 1' candidates.json
+          jq -e '.result.structuredContent.candidates[0].status == "NEW" or .result.structuredContent.candidates[0].status == "REVIEW" or .result.structuredContent.candidates[0].status == "DUPLICATE"' candidates.json
