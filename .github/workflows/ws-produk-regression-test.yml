@@ -1,0 +1,164 @@
+name: ws_produk API Regression Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ws-produk-regression-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    name: Test get-insert-ws-produk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      API_URL: https://mvwflakurihhakdrlteg.supabase.co/functions/v1/get-insert-ws-produk
+      TEST_PREFIX: "9${{ github.run_id }}${{ github.run_attempt }}"
+    steps:
+      - name: Run GET and POST regression scenarios
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          command -v curl >/dev/null
+          command -v jq >/dev/null
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          SINGLE_ID="gid://shopify/Product/${TEST_PREFIX}1"
+          BULK_ID="gid://shopify/Product/${TEST_PREFIX}2"
+          CONCURRENT_ID="gid://shopify/Product/${TEST_PREFIX}3"
+          INVALID_ID="gid://shopify/Product/${TEST_PREFIX}4"
+
+          pass() { echo "PASS: $1"; }
+          fail() { echo "::error::$1"; exit 1; }
+
+          check_http_200() {
+            local status="$1"
+            local file="$2"
+            if [[ "$status" != "200" ]]; then
+              echo "HTTP response body:"
+              cat "$file" || true
+              fail "Expected HTTP 200, received $status"
+            fi
+            jq -e 'type == "object" or type == "array"' "$file" >/dev/null \
+              || fail "Response is not valid JSON object/array"
+          }
+
+          post_json() {
+            local payload="$1"
+            local output="$2"
+            curl -sS --max-time 60 \
+              -o "$output" -w '%{http_code}' \
+              -X POST "$API_URL" \
+              -H 'Content-Type: application/json' \
+              --data "$payload"
+          }
+
+          assert_single_status() {
+            local file="$1"
+            local expected="$2"
+            jq -e --arg expected "$expected" \
+              '.results | length == 1 and .[0].status == $expected' \
+              "$file" >/dev/null \
+              || { cat "$file"; fail "Expected one result with status $expected"; }
+          }
+
+          echo "1/7 — GET endpoint"
+          GET_STATUS="$(curl -sS --max-time 60 -o "$TMP_DIR/get-before.json" -w '%{http_code}' "$API_URL")"
+          check_http_200 "$GET_STATUS" "$TMP_DIR/get-before.json"
+          pass "GET returned HTTP 200 and valid JSON"
+
+          echo "2/7 — Single insert => SUCCESS"
+          SINGLE_PAYLOAD="$(jq -cn \
+            --arg shop_id "$SINGLE_ID" \
+            '{shop_id:$shop_id,title:"[GITHUB ACTION TEST] single insert",brand:"GitHub Actions Test",price:1000}')"
+          STATUS="$(post_json "$SINGLE_PAYLOAD" "$TMP_DIR/single.json")"
+          check_http_200 "$STATUS" "$TMP_DIR/single.json"
+          assert_single_status "$TMP_DIR/single.json" "SUCCESS"
+          pass "Single insert returned SUCCESS"
+
+          echo "3/7 — Repeated insert => DUPLICATE"
+          STATUS="$(post_json "$SINGLE_PAYLOAD" "$TMP_DIR/duplicate.json")"
+          check_http_200 "$STATUS" "$TMP_DIR/duplicate.json"
+          assert_single_status "$TMP_DIR/duplicate.json" "DUPLICATE"
+          pass "Repeated shop_id returned DUPLICATE"
+
+          echo "4/7 — Missing title => INVALID"
+          INVALID_PAYLOAD="$(jq -cn --arg shop_id "$INVALID_ID" \
+            '{shop_id:$shop_id,brand:"GitHub Actions Test"}')"
+          STATUS="$(post_json "$INVALID_PAYLOAD" "$TMP_DIR/invalid.json")"
+          check_http_200 "$STATUS" "$TMP_DIR/invalid.json"
+          assert_single_status "$TMP_DIR/invalid.json" "INVALID"
+          pass "Missing title returned INVALID"
+
+          echo "5/7 — Bulk same-batch duplicate => one SUCCESS and one DUPLICATE"
+          BULK_PAYLOAD="$(jq -cn --arg shop_id "$BULK_ID" '[
+            {shop_id:$shop_id,title:"[GITHUB ACTION TEST] bulk first",brand:"GitHub Actions Test",price:2000},
+            {shop_id:$shop_id,title:"[GITHUB ACTION TEST] bulk second",brand:"GitHub Actions Test",price:2000}
+          ]')"
+          STATUS="$(post_json "$BULK_PAYLOAD" "$TMP_DIR/bulk.json")"
+          check_http_200 "$STATUS" "$TMP_DIR/bulk.json"
+          jq -e '(.results | length == 2) and
+            ([.results[].status] | sort == ["DUPLICATE","SUCCESS"])' \
+            "$TMP_DIR/bulk.json" >/dev/null \
+            || { cat "$TMP_DIR/bulk.json"; fail "Bulk result was not one SUCCESS plus one DUPLICATE"; }
+          pass "Bulk insert returned one SUCCESS and one DUPLICATE"
+
+          echo "6/7 — Concurrent duplicate requests"
+          CONCURRENT_PAYLOAD_A="$(jq -cn --arg shop_id "$CONCURRENT_ID" \
+            '{shop_id:$shop_id,title:"[GITHUB ACTION TEST] concurrent A",brand:"GitHub Actions Test",price:3000}')"
+          CONCURRENT_PAYLOAD_B="$(jq -cn --arg shop_id "$CONCURRENT_ID" \
+            '{shop_id:$shop_id,title:"[GITHUB ACTION TEST] concurrent B",brand:"GitHub Actions Test",price:3000}')"
+
+          (post_json "$CONCURRENT_PAYLOAD_A" "$TMP_DIR/concurrent-a.json" > "$TMP_DIR/concurrent-a.status") &
+          PID_A=$!
+          (post_json "$CONCURRENT_PAYLOAD_B" "$TMP_DIR/concurrent-b.json" > "$TMP_DIR/concurrent-b.status") &
+          PID_B=$!
+          wait "$PID_A" || fail "Concurrent request A failed at transport level"
+          wait "$PID_B" || fail "Concurrent request B failed at transport level"
+
+          STATUS_A="$(cat "$TMP_DIR/concurrent-a.status")"
+          STATUS_B="$(cat "$TMP_DIR/concurrent-b.status")"
+          check_http_200 "$STATUS_A" "$TMP_DIR/concurrent-a.json"
+          check_http_200 "$STATUS_B" "$TMP_DIR/concurrent-b.json"
+
+          jq -e '([.results[].status] | length == 1)' "$TMP_DIR/concurrent-a.json" >/dev/null \
+            || fail "Concurrent request A did not return exactly one result"
+          jq -e '([.results[].status] | length == 1)' "$TMP_DIR/concurrent-b.json" >/dev/null \
+            || fail "Concurrent request B did not return exactly one result"
+
+          CONCURRENT_STATUSES="$(jq -r '.results[0].status' "$TMP_DIR/concurrent-a.json"; jq -r '.results[0].status' "$TMP_DIR/concurrent-b.json" | cat)"
+          STATUS_COUNTS="$(printf '%s\n' "$CONCURRENT_STATUSES" | sort | tr '\n' ' ')"
+          [[ "$STATUS_COUNTS" == "DUPLICATE SUCCESS " ]] \
+            || { cat "$TMP_DIR/concurrent-a.json"; cat "$TMP_DIR/concurrent-b.json"; fail "Concurrent requests must produce exactly one SUCCESS and one DUPLICATE; got: $STATUS_COUNTS"; }
+          pass "Concurrent requests produced exactly one SUCCESS and one DUPLICATE"
+
+          echo "7/7 — GET readback and persisted-row verification"
+          GET_STATUS="$(curl -sS --max-time 60 -o "$TMP_DIR/get-after.json" -w '%{http_code}' "$API_URL")"
+          check_http_200 "$GET_STATUS" "$TMP_DIR/get-after.json"
+
+          count_shop_id() {
+            local shop_id="$1"
+            jq --arg shop_id "$shop_id" '[.. | objects | select(.shop_id? == $shop_id)] | length' "$TMP_DIR/get-after.json"
+          }
+
+          for shop_id in "$SINGLE_ID" "$BULK_ID" "$CONCURRENT_ID"; do
+            count="$(count_shop_id "$shop_id")"
+            [[ "$count" == "1" ]] || fail "Expected exactly one persisted row for $shop_id; found $count"
+          done
+
+          INVALID_COUNT="$(count_shop_id "$INVALID_ID")"
+          [[ "$INVALID_COUNT" == "0" ]] || fail "Invalid item unexpectedly persisted ($INVALID_COUNT rows)"
+
+          pass "GET readback confirms exactly three test rows; invalid item was not stored"
+          echo ""
+          echo "Regression summary: 7 scenarios passed."
+          echo "Persisted test rows: 3 (single=1, bulk=1, concurrent=1)."
+          echo "Invalid test rows: 0."
+          echo "Test rows are intentionally retained in public.ws_produk; no existing rows are modified or deleted."
