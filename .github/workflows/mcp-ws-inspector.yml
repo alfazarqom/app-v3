@@ -39,7 +39,7 @@ jobs:
       - name: MCP App metadata
         run: |
           npx --yes @modelcontextprotocol/inspector@2.5.0 --cli --server-url "$MCP_URL" --transport http --method tools/call --tool-name open_product_manager --app-info --format json > app-info.json
-          jq -e '.hasApp == true and .resourceUri == "ui://ws-product-manager/dashboard.html"' app-info.json
+          jq -e '.appInfo.hasApp == true and .appInfo.resourceUri == "ui://ws-product-manager/dashboard.html"' app-info.json
 
       - name: MCP UI resource read
         run: |
